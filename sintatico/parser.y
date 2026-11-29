@@ -5,7 +5,7 @@
 }
 
 %code requires {
-#include "utils/types.h"
+#include "utils/tipos/types.h"
 }
 
 %locations
@@ -27,12 +27,12 @@
 }
 
 %code {
-#include "utils/type_system.h"
-#include "utils/symbol_table.h"
-#include "utils/tac.h"
-#include "utils/expr_gen.h"
-#include "utils/semantic_actions.h"
-#include "utils/errors.h"
+#include "utils/tipos/type_system.h"
+#include "utils/tabela_simbolos/symbol_table.h"
+#include "utils/codigo_intermediario/tac.h"
+#include "utils/codigo_intermediario/expr_gen.h"
+#include "utils/semantico/semantic_actions.h"
+#include "utils/erros/errors.h"
 
 int yylex(void);
 }

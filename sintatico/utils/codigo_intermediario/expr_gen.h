@@ -1,7 +1,7 @@
 #ifndef UTILS_EXPR_GEN_H
 #define UTILS_EXPR_GEN_H
 
-#include "utils/types.h"
+#include "utils/tipos/types.h"
 
 /*
  * Type checking and three-address code generation for operators. Each function

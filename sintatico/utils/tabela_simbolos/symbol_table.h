@@ -1,7 +1,7 @@
 #ifndef UTILS_SYMBOL_TABLE_H
 #define UTILS_SYMBOL_TABLE_H
 
-#include "utils/types.h"
+#include "utils/tipos/types.h"
 
 #define MAX_SYMBOLS 1000
 #define MAX_PARAMS  32

@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 
-#include "utils/errors.h"
+#include "utils/erros/errors.h"
 
 /* Diagnostic state owned by the lexer (defined in lexico/lexer.l). */
 extern int token_line, token_col;

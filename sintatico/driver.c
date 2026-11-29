@@ -1,9 +1,9 @@
 #include <stdio.h>
 
 #include "parser.tab.h"
-#include "utils/symbol_table.h"
-#include "utils/tac.h"
-#include "utils/errors.h"
+#include "utils/tabela_simbolos/symbol_table.h"
+#include "utils/codigo_intermediario/tac.h"
+#include "utils/erros/errors.h"
 
 int yylex(void);
 int yyparse(void);

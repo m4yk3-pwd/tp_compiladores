@@ -1,7 +1,7 @@
 #ifndef UTILS_TYPE_SYSTEM_H
 #define UTILS_TYPE_SYSTEM_H
 
-#include "utils/types.h"
+#include "utils/tipos/types.h"
 
 /* Human-readable name of a data type (used in diagnostics and dumps). */
 const char *type_name(DataType t);

@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "utils/tac.h"
+#include "utils/codigo_intermediario/tac.h"
 
 Quad quads[MAX_QUADS];
 int quad_count = 0;

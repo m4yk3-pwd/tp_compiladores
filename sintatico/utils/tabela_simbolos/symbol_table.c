@@ -2,9 +2,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "utils/symbol_table.h"
-#include "utils/type_system.h"
-#include "utils/errors.h"
+#include "utils/tabela_simbolos/symbol_table.h"
+#include "utils/tipos/type_system.h"
+#include "utils/erros/errors.h"
 
 Symbol sym_table[MAX_SYMBOLS];
 int sym_count = 0;

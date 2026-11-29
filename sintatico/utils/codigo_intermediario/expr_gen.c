@@ -1,9 +1,9 @@
 #include <string.h>
 
-#include "utils/expr_gen.h"
-#include "utils/type_system.h"
-#include "utils/tac.h"
-#include "utils/errors.h"
+#include "utils/codigo_intermediario/expr_gen.h"
+#include "utils/tipos/type_system.h"
+#include "utils/codigo_intermediario/tac.h"
+#include "utils/erros/errors.h"
 
 ExprAttr gen_arith(const char *op, ExprAttr e1, ExprAttr e2, int line, int col) {
     ExprAttr res = { TYPE_ERROR, strdup("_err") };

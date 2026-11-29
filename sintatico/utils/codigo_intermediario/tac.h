@@ -1,7 +1,7 @@
 #ifndef UTILS_TAC_H
 #define UTILS_TAC_H
 
-#include "utils/types.h"
+#include "utils/tipos/types.h"
 
 /*
  * Three-address code (TAC) generation: quadruples, fresh temporaries/labels,

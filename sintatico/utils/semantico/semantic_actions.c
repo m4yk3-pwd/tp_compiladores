@@ -1,11 +1,11 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "utils/semantic_actions.h"
-#include "utils/symbol_table.h"
-#include "utils/type_system.h"
-#include "utils/tac.h"
-#include "utils/errors.h"
+#include "utils/semantico/semantic_actions.h"
+#include "utils/tabela_simbolos/symbol_table.h"
+#include "utils/tipos/type_system.h"
+#include "utils/codigo_intermediario/tac.h"
+#include "utils/erros/errors.h"
 
 /* ======================================================================= */
 /* Declarations                                                            */

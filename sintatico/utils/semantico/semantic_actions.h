@@ -1,7 +1,7 @@
 #ifndef UTILS_SEMANTIC_ACTIONS_H
 #define UTILS_SEMANTIC_ACTIONS_H
 
-#include "utils/types.h"
+#include "utils/tipos/types.h"
 
 /*
  * Semantic actions: the bridge between the grammar rules and the lower-level
