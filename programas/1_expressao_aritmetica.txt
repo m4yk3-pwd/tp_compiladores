@@ -1,0 +1,17 @@
+/* Problema 1 - Expressao aritmetica
+   resultado = (a + b) * c - d
+   Caso do enunciado: a=2, b=3, c=4, d=5  ->  resultado = 15 */
+int main() {
+    int a;
+    int b;
+    int c;
+    int d;
+    int resultado;
+
+    a = 2;
+    b = 3;
+    c = 4;
+    d = 5;
+
+    resultado = (a + b) * c - d;
+}

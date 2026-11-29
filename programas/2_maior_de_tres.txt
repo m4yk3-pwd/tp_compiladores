@@ -1,0 +1,21 @@
+/* Problema 2 - Maior de tres numeros
+   Usa estruturas condicionais; funciona com valores iguais.
+   Caso do enunciado: a=7, b=12, c=5  ->  maior = 12 */
+int main() {
+    int a;
+    int b;
+    int c;
+    int maior;
+
+    a = 7;
+    b = 12;
+    c = 5;
+
+    maior = a;
+    if (b > maior) {
+        maior = b;
+    }
+    if (c > maior) {
+        maior = c;
+    }
+}

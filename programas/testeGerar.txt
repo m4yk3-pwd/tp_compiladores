@@ -1,0 +1,11 @@
+int NUM;
+
+int somarNum(int num1, int num2) {
+    return num1 + num2;
+}
+
+int main() {
+    NUM = 4;
+    int soma = NUM + 4;
+    int retorno_funcao = somarNum(NUM, 4);
+}

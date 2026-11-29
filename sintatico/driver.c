@@ -1,9 +1,28 @@
 #include <stdio.h>
+#include <string.h>
 
 #include "parser.tab.h"
 #include "utils/tabela_simbolos/symbol_table.h"
 #include "utils/codigo_intermediario/tac.h"
+#include "utils/codigo_alvo/codegen.h"
 #include "utils/erros/errors.h"
+
+/* Builds the target-code output path from the input path by replacing its
+ * extension with ".asm" (or "saida.asm" when reading from stdin). */
+static void build_asm_path(const char *input, char *out, size_t n) {
+    if (!input) {
+        snprintf(out, n, "saida.asm");
+        return;
+    }
+    const char *dot = strrchr(input, '.');
+    const char *slash = strrchr(input, '/');
+    if (dot && (!slash || dot > slash)) {
+        int base_len = (int)(dot - input);
+        snprintf(out, n, "%.*s.asm", base_len, input);
+    } else {
+        snprintf(out, n, "%s.asm", input);
+    }
+}
 
 int yylex(void);
 int yyparse(void);
@@ -38,6 +57,10 @@ int main(int argc, char **argv) {
         print_symbol_table();
         print_quadruples();
         print_tac_code();
+
+        char asm_path[1024];
+        build_asm_path(argc > 1 ? argv[1] : NULL, asm_path, sizeof(asm_path));
+        generate_target_code(asm_path, 1);
     } else {
         printf("\nForam encontrados %d erro(s) lexico(s), %d erro(s) sintatico(s) e %d erro(s) semantico(s).\n",
                lex_errors, syntax_errors, semantic_errors);
