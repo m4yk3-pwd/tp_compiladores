@@ -7,7 +7,8 @@
  * emits assembly compatible with the simulator's instruction set.
  *
  * Register strategy (naive, memory-resident model):
- *   - Every variable and temporary lives in a named memory cell.
+ *   - Every variable and temporary lives in a named memory cell. Locals and
+ *     parameters are qualified by function (calcularFat_n), globals are not.
  *   - Each quadruple loads its operands into scratch registers, computes, and
  *     stores the result back to memory, so no value is assumed to survive
  *     across quadruples (no register-allocation problem for straight-line code).
@@ -17,7 +18,8 @@
  * Calling convention:
  *   - Program entry is "CALL main" followed by "HALT"; every function body ends
  *     in RET. CALL pushes the return address, RET pops it.
- *   - Before a call, the values that are still live afterwards are pushed on the
+ *   - Before a call, the private cells live afterwards (data-flow liveness over
+ *     the function's control-flow graph) are pushed on the
  *     stack and popped back after it, which keeps recursion correct even though
  *     memory cells are global.
  */

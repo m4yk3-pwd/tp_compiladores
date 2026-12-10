@@ -53,17 +53,36 @@ static const char *imm_text(const char *s) {
     return buf;
 }
 
-/* Maps an intermediate-code name to a valid simulator identifier. Temporaries
- * "_tempN" become "TempN": a mixed-case name the source language can never
- * produce (locals are all-lowercase, globals all-uppercase), so it can never
- * collide with a user variable. Every other name is used verbatim. */
+/* Name of the function whose quadruples are being translated. */
+static const char *cur_func = "";
+
+/* Maps an intermediate-code name to a valid simulator identifier.
+ * - Temporaries "_tempN" become "TempN": a mixed-case name the source language
+ *   can never produce (locals are all-lowercase, globals all-uppercase).
+ * - Locals and parameters (lowercase names) are qualified with the enclosing
+ *   function, e.g. "n" in calcularFat becomes "calcularFat_n". Without this,
+ *   every function would share a single memory cell per name and a callee
+ *   would overwrite the caller's variables. Function names cannot contain '_',
+ *   so the first '_' separates function and variable unambiguously.
+ * - Globals (uppercase) and labels are used verbatim. */
 static const char *asm_name(const char *s) {
-    static char buf[64];
+    static char buf[128];
     if (strncmp(s, "_temp", 5) == 0) {
         snprintf(buf, sizeof(buf), "Temp%s", s + 5);
         return buf;
     }
+    if (islower((unsigned char)s[0])) {
+        snprintf(buf, sizeof(buf), "%s_%s", cur_func, s);
+        return buf;
+    }
     return s;
+}
+
+/* A memory cell private to the current function activation: a local,
+ * parameter or temporary. Globals, immediates and string literals are not. */
+static int is_private_cell(const char *x) {
+    return x && *x && !is_imm(x) &&
+           (x[0] == '_' || islower((unsigned char)x[0]));
 }
 
 /* LD <reg>, <operand>  (immediate or memory cell). */
@@ -122,45 +141,149 @@ static const char *quad_write(Quad q) {
     return NULL;
 }
 
-/* Collects the cells that are live after the call at `call_idx` (i.e. read by a
- * later quad in the same function), excluding the call's own result. These must
- * be preserved across the call because the callee may overwrite any cell. */
-static void collect_save_set(int call_idx, const char *call_result,
-                             const char *out[], int *out_n) {
-    int n = 0;
-    int fend = quad_count;
-    for (int j = call_idx + 1; j < quad_count; j++) {
-        if (!strcmp(quads[j].op, "func_end")) { fend = j; break; }
+/* ======================================================================= */
+/* Call arguments                                                          */
+/* ======================================================================= */
+
+/* Arguments of each `call` quad, indexed by quad. `param` quads are emitted in
+ * order before their call (nested calls consume theirs first), so a stack
+ * replayed over the whole program pairs every argument with its call. */
+#define CG_MAX_ARGS 64
+static const char **call_args  = NULL;   /* quad_count * CG_MAX_ARGS slots */
+static int         *call_nargs = NULL;
+
+static void collect_call_args(void) {
+    const char *stack[CG_MAX_ARGS];
+    int top = 0;
+    call_args  = calloc((size_t)(quad_count ? quad_count : 1) * CG_MAX_ARGS, sizeof(*call_args));
+    call_nargs = calloc((size_t)(quad_count ? quad_count : 1), sizeof(*call_nargs));
+    for (int i = 0; i < quad_count; i++) {
+        if (!strcmp(quads[i].op, "param")) {
+            if (top < CG_MAX_ARGS) stack[top++] = quads[i].arg1;
+        } else if (!strcmp(quads[i].op, "call")) {
+            int n = atoi(quads[i].arg2);
+            int base = top - n < 0 ? 0 : top - n;
+            for (int a = base; a < top; a++)
+                call_args[(size_t)i * CG_MAX_ARGS + (a - base)] = stack[a];
+            call_nargs[i] = top - base;
+            top = base;
+        }
     }
-    /* A cell is live across the call when it is READ by a later quad before any
-     * later quad WRITES it: only then does its pre-call value still matter, so
-     * only then must it be preserved. Cells merely (re)defined after the call
-     * are skipped, which also avoids reading an uninitialised cell. */
-    const char *written[256];
-    int nw = 0;
-    for (int j = call_idx + 1; j < fend; j++) {
-        const char *r[2];
-        quad_reads(quads[j], r);
-        for (int t = 0; t < 2; t++) {
-            const char *x = r[t];
-            if (!x || !*x) continue;
-            if (is_imm(x)) continue;
-            if (call_result && *call_result && !strcmp(x, call_result)) continue;
-            int done = 0;
-            for (int u = 0; u < nw; u++)
-                if (!strcmp(written[u], x)) { done = 1; break; }  /* redefined: dead */
-            if (done) continue;
-            for (int u = 0; u < n; u++)
-                if (!strcmp(out[u], x)) { done = 1; break; }       /* already saved */
-            if (!done && n < 255) out[n++] = x;
-        }
+}
+
+/* ======================================================================= */
+/* Liveness inside one function (for saving values around calls)          */
+/* ======================================================================= */
+
+/* Every cell of a function lives at a fixed global address, so a recursive
+ * call overwrites the caller's locals and temporaries. Around each call, the
+ * private cells that are LIVE after it (read on some path before being
+ * rewritten) are pushed and popped back. Liveness is computed by the usual
+ * backward data-flow over the function's control-flow graph, so loops and
+ * branches are handled. Globals are never saved: a callee may legitimately
+ * change them. */
+#define MAX_CELLS 256
+static int  fn_begin = 0, fn_end = -1;  /* quad range of the current function */
+static const char *cells[MAX_CELLS];
+static int  ncells = 0;
+static unsigned char *live_in = NULL;   /* (fn_end-fn_begin+1) x ncells */
+
+static int cell_id(const char *x, int add) {
+    if (!is_private_cell(x)) return -1;
+    for (int k = 0; k < ncells; k++)
+        if (!strcmp(cells[k], x)) return k;
+    if (!add || ncells >= MAX_CELLS) return -1;
+    cells[ncells] = x;
+    return ncells++;
+}
+
+/* Cells read by quad i, including a call's own arguments. */
+static int quad_uses(int i, const char *u[], int max) {
+    int n = 0;
+    const char *r[2];
+    quad_reads(quads[i], r);
+    for (int t = 0; t < 2; t++)
+        if (r[t] && n < max) u[n++] = r[t];
+    if (!strcmp(quads[i].op, "call"))
+        for (int a = 0; a < call_nargs[i] && n < max; a++)
+            u[n++] = call_args[(size_t)i * CG_MAX_ARGS + a];
+    return n;
+}
+
+static int label_index(const char *lbl) {
+    for (int j = fn_begin; j <= fn_end; j++)
+        if (!strcmp(quads[j].op, "label") && !strcmp(quads[j].result, lbl))
+            return j;
+    return -1;
+}
+
+/* Successors of quad i inside the function (-1 = none). */
+static void quad_succ(int i, int s[2]) {
+    const char *op = quads[i].op;
+    s[0] = s[1] = -1;
+    if (!strcmp(op, "return") || !strcmp(op, "func_end")) return;
+    if (!strcmp(op, "goto")) { s[0] = label_index(quads[i].result); return; }
+    if (i + 1 <= fn_end) s[0] = i + 1;
+    if (!strcmp(op, "ifFalse") || !strcmp(op, "if_neq"))
+        s[1] = label_index(quads[i].result);
+}
+
+#define LIVE(j, k) live_in[(size_t)((j) - fn_begin) * MAX_CELLS + (k)]
+
+static void analyze_function(int begin) {
+    fn_begin = begin;
+    fn_end = begin;
+    while (fn_end < quad_count - 1 && strcmp(quads[fn_end].op, "func_end")) fn_end++;
+
+    ncells = 0;
+    for (int j = fn_begin; j <= fn_end; j++) {
+        const char *u[CG_MAX_ARGS + 2];
+        int nu = quad_uses(j, u, CG_MAX_ARGS + 2);
+        for (int t = 0; t < nu; t++) cell_id(u[t], 1);
         const char *w = quad_write(quads[j]);
-        if (w && *w) {
-            int dup = 0;
-            for (int u = 0; u < nw; u++)
-                if (!strcmp(written[u], w)) { dup = 1; break; }
-            if (!dup && nw < 256) written[nw++] = w;
+        if (w) cell_id(w, 1);
+    }
+
+    free(live_in);
+    live_in = calloc((size_t)(fn_end - fn_begin + 1) * MAX_CELLS, 1);
+
+    int changed = 1;
+    while (changed) {
+        changed = 0;
+        for (int j = fn_end; j >= fn_begin; j--) {
+            unsigned char in[MAX_CELLS] = {0};
+            int s[2];
+            quad_succ(j, s);
+            for (int t = 0; t < 2; t++)          /* out = union of succ in */
+                if (s[t] >= 0)
+                    for (int k = 0; k < ncells; k++) in[k] |= LIVE(s[t], k);
+            const char *w = quad_write(quads[j]); /* in = out - def ...    */
+            int d = w ? cell_id(w, 0) : -1;
+            if (d >= 0) in[d] = 0;
+            const char *u[CG_MAX_ARGS + 2];          /* ... + use             */
+            int nu = quad_uses(j, u, CG_MAX_ARGS + 2);
+            for (int t = 0; t < nu; t++) {
+                int k = cell_id(u[t], 0);
+                if (k >= 0) in[k] = 1;
+            }
+            for (int k = 0; k < ncells; k++)
+                if (LIVE(j, k) != in[k]) { LIVE(j, k) = in[k]; changed = 1; }
         }
+    }
+}
+
+/* Private cells live right after the call at quad i, except its own result. */
+static void collect_save_set(int i, const char *out[], int *out_n) {
+    int n = 0;
+    int s[2];
+    quad_succ(i, s);
+    int res = (quads[i].result && *quads[i].result) ? cell_id(quads[i].result, 0) : -1;
+    for (int k = 0; k < ncells; k++) {
+        if (k == res) continue;
+        int live = 0;
+        for (int t = 0; t < 2; t++)
+            if (s[t] >= 0 && LIVE(s[t], k)) live = 1;
+        if (live) out[n++] = cells[k];
     }
     *out_n = n;
 }
@@ -168,10 +291,6 @@ static void collect_save_set(int call_idx, const char *call_result,
 /* ======================================================================= */
 /* Per-quadruple translation                                               */
 /* ======================================================================= */
-
-/* Pending call arguments (from `param` quads), consumed by the next `call`. */
-static const char *pending[64];
-static int         pending_top = 0;
 
 /* 1-based index of the next formal parameter inside the current function. */
 static int param_idx = 0;
@@ -295,7 +414,9 @@ static void emit_quad_code(int i) {
     /* --- Functions ----------------------------------------------------- */
     else if (!strcmp(op, "func_begin")) {
         gen("\n%s:\n", q.result);
+        cur_func = q.result;
         param_idx = 0;
+        analyze_function(i);
     }
     else if (!strcmp(op, "formal_param")) {
         param_idx++;
@@ -305,20 +426,22 @@ static void emit_quad_code(int i) {
             gen("    ; AVISO: parametro '%s' alem de R3 nao suportado\n", q.result);
     }
     else if (!strcmp(op, "func_end")) {
-        gen("    RET\n");
+        /* Implicit return, unless the body already ends in an explicit one
+         * (a second RET there would be unreachable). */
+        if (i == 0 || strcmp(quads[i - 1].op, "return"))
+            gen("    RET\n");
     }
     else if (!strcmp(op, "param")) {
-        if (pending_top < 64) pending[pending_top++] = q.arg1;
+        /* Arguments are loaded at the call itself (see collect_call_args). */
     }
     else if (!strcmp(op, "call")) {
-        int nargs = atoi(q.arg2);
-        int base  = pending_top - nargs;
-        if (base < 0) base = 0;
+        int nargs = call_nargs[i];
+        const char **args = &call_args[(size_t)i * CG_MAX_ARGS];
 
         /* Save cells that are live after the call (recursion safety). */
-        const char *save[256];
+        const char *save[MAX_CELLS];
         int ns = 0;
-        collect_save_set(i, q.result, save, &ns);
+        collect_save_set(i, save, &ns);
         for (int k = 0; k < ns; k++) {
             gen("    LD R7, %s\n", asm_name(save[k]));
             gen("    PUSH R7\n");
@@ -330,7 +453,7 @@ static void emit_quad_code(int i) {
         for (int a = 0; a < nargs && a < 3; a++) {
             char reg[4];
             snprintf(reg, sizeof(reg), "R%d", a + 1);
-            load_op(reg, pending[base + a]);
+            load_op(reg, args[a]);
         }
 
         gen("    CALL %s\n", q.arg1);
@@ -344,8 +467,6 @@ static void emit_quad_code(int i) {
             gen("    POP R7\n");
             gen("    ST %s, R7\n", asm_name(save[k]));
         }
-
-        pending_top = base;
     }
     else if (!strcmp(op, "return")) {
         if (q.arg1 && q.arg1[0]) load_op("R0", q.arg1);
@@ -361,8 +482,9 @@ static void emit_quad_code(int i) {
 void generate_target_code(const char *out_path, int echo) {
     g_file = out_path ? fopen(out_path, "w") : NULL;
     g_echo = echo;
-    pending_top = 0;
     param_idx = 0;
+    cur_func = "";
+    collect_call_args();
 
     if (echo) printf("\n=== CODIGO ALVO (ASSEMBLY) ===\n");
 
@@ -370,7 +492,8 @@ void generate_target_code(const char *out_path, int echo) {
     gen("; Codigo-alvo gerado automaticamente pelo compilador.\n");
     gen("; Maquina hipotetica (simulador do Aho) - inteiros de 32 bits.\n");
     gen("; Convencao: R0 = retorno, R1-R3 = argumentos, R7 = auxiliar.\n");
-    gen("; Temporarios em memoria nomeados TempN.\n");
+    gen("; Temporarios em memoria nomeados TempN; locais e parametros\n");
+    gen("; qualificados pela funcao (funcao_variavel); globais sem prefixo.\n");
     gen("; ============================================================\n");
 
     /* Program entry: jump into main (or the first function declared). */
@@ -389,6 +512,10 @@ void generate_target_code(const char *out_path, int echo) {
     /* Translate every quadruple. */
     for (int i = 0; i < quad_count; i++)
         emit_quad_code(i);
+
+    free(call_args);  call_args  = NULL;
+    free(call_nargs); call_nargs = NULL;
+    free(live_in);    live_in    = NULL;
 
     if (g_file) {
         fclose(g_file);
